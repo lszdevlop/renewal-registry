@@ -14,7 +14,7 @@ import urllib.error
 import urllib.request
 
 SOURCE = Path(__file__).resolve().parents[1]
-MODULES = ("server.py", "renewal_cli.py", "domain_catalog.py", "finance_metrics.py", "nonrenewal_loss.py", "team_costs.py")
+MODULES = ("server.py", "renewal_cli.py", "domain_catalog.py", "finance_metrics.py", "team_costs.py")
 
 
 def make_sandbox(prefix):

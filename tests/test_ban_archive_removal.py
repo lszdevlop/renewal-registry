@@ -25,9 +25,6 @@ def main() -> None:
             ],
         }
         (root / "data/domain_catalog.json").write_text(json.dumps(catalog), encoding="utf-8")
-        (root / "data/nonrenewal_loss.json").write_text(json.dumps({
-            "enabled_at": "2026-10-01T00:00:00+00:00", "events": [],
-        }), encoding="utf-8")
         domain = root / "data/domains/team.test"
         domain.mkdir(parents=True)
         member = {

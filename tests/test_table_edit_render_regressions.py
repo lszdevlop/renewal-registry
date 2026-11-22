@@ -120,7 +120,7 @@ const {chromium}=require(process.env.MEMBER_BAN_PLAYWRIGHT_MODULE),html=fs.readF
   if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:html});
   if(url.pathname==='/api/domains')return json({ok:true,default:'live.test',domains:[{id:'live.test',billing_day:3}]});
   if(url.pathname==='/api/data')return json(live);
-  if(url.pathname==='/api/finance-summary')return json({ok:true,totals:{normal_daily:0,normal_profit:0,history_profit:0,nonrenewal_loss:0}});
+  if(url.pathname==='/api/finance-summary')return json({ok:true,totals:{normal_daily:0,normal_profit:0,history_profit:0}});
   return route.abort();
  });
  await page.goto('http://table-edit.test/');

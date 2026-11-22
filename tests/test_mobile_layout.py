@@ -22,7 +22,7 @@ const index=fs.readFileSync(process.env.INDEX_HTML,'utf8'),teams=fs.readFileSync
  try{
  const members=Array.from({length:12},(_,i)=>({id:'m'+i,username:'Member '+i,email:`m${i}@live.test`,status:'active',price:260,billing_day:(i%28)+1,notes:i%2?'note':'',payments:[]}));
  const live={meta:{domain:'live.test'},members};
- const finance={ok:true,totals:{normal_daily:1,normal_profit:2,history_profit:3,nonrenewal_loss:'0.00'},nonrenewal_enabled_at:'2026-09-12T04:48:17+00:00'};
+ const finance={ok:true,totals:{normal_daily:1,normal_profit:2,history_profit:3}};
  const teamsView={ok:true,month:'2026-11',today:'2026-10-26',usd_cny:6.8,reminder_days:7,summary:{team_count:2,active_count:2,monthly_total_usd:'620.00',monthly_total_cny:'4216.00',renewed_count:0,renewed_amount_usd:'0.00',pending_count:2,pending_amount_usd:'620.00',due_soon_count:0,due_soon_amount_usd:'0.00',member_revenue_cny:'3120.00',margin_cny:'-1096.00',margin_rate:-35.1},due_soon:[],
   domains:[{domain:'live.test',in_catalog:true,team_count:2,cost_usd:'620.00',cost_cny:'4216.00',member_revenue_cny:'3120.00',priced_members:12,margin_cny:'-1096.00',margin_rate:-35.1}],
   teams:[{id:'t1',name:'Alpha Team',domain:'live.test',monthly_cost_usd:'420.00',monthly_cost_cny:'2856.00',billing_day:4,card_label:'•••• 1111 (Bank)',notes:'',active:true,renewals:{},in_catalog:true,next_due:'2026-11-04',days_until_due:9,due_month:'2026-11',due_month_renewed:false,month_due_date:'2026-11-04',month_record:null,month_renewed:false},
@@ -126,7 +126,7 @@ const index=fs.readFileSync(process.env.INDEX_HTML,'utf8'),teams=fs.readFileSync
 
 class MobileLayoutTests(unittest.TestCase):
     def test_markup_carries_card_labels_and_phone_rules(self):
-        for label in ("用户名", "邮箱", "开通日期", "续费日", "价格", "当月缴费", "一键切换", "最近已缴月", "累计盈利", "预计删除损失", "备注", "操作"):
+        for label in ("用户名", "邮箱", "开通日期", "续费日", "价格", "当月缴费", "一键切换", "最近已缴月", "累计盈利", "备注", "操作"):
             self.assertIn(f'data-label="{label}"', INDEX, label)
         self.assertIn("@media (max-width: 640px)", INDEX)
         self.assertRegex(INDEX, r"table\.board tbody tr \{\s*display: grid")

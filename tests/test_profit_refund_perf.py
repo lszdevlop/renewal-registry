@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real frontend profit/loss rules and render-path performance, synthetic data only.
+"""Real frontend profit rules and render-path performance, synthetic data only.
 
 Retain the legacy filename for direct-script runners; customer refunds are no
 longer a board statistic. Never query a production port or mirror JS in Python.
@@ -21,7 +21,6 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from finance_metrics import aggregate_domains, member_metrics
-from nonrenewal_loss import LossStore
 
 
 def percentile95(samples):
@@ -41,9 +40,7 @@ const cases = CASES;
 const results = cases.map(c => {
   const [y,m,d] = c.date.split('-').map(Number);
   const ctx = makeTodayCtx(new Date(y,m-1,d,12));
-  const lossCtx = makeLossTodayCtx(new Date(c.date+'T04:00:00Z'));
-  return {metrics:computeMemberMetrics(c.member,ctx),
-    loss:computeNonrenewalLoss(c.member,{billing_day:c.team_day},lossCtx)};
+  return {metrics:computeMemberMetrics(c.member,ctx)};
 });
 const small = Array.from({length:65},(_,i)=>cases[i%cases.length].member);
 const big = Array.from({length:2000},(_,i)=>cases[i%cases.length].member);
@@ -52,12 +49,10 @@ function benchmark(members) {
   for(let round=0; round<60; round++) {
     const start=performance.now();
     const ctx=makeTodayCtx(new Date(2026,6,26,12));
-    const lossCtx=makeLossTodayCtx(new Date('2026-07-26T04:00:00Z'));
     let checksum=0;
     for(const m of members) {
       const x=computeMemberMetrics(m,ctx);
-      const loss=computeNonrenewalLoss(m,{billing_day:20},lossCtx);
-      checksum+=(x.profit?.total || 0)+(loss.ok ? Number(loss.amountCny):0);
+      checksum+=(x.profit?.total || 0);
     }
     assert(Number.isFinite(checksum));
     if(round>=10) times.push(performance.now()-start);
@@ -74,9 +69,9 @@ console.log(JSON.stringify({results,small:benchmark(small),big:benchmark(big)}))
 
 
 def test_actual_js_financial_rules_and_performance(html):
-    def case(day, price, when='2026-07-26', team_day=20, **extra):
+    def case(day, price, when='2026-07-26', **extra):
         return {'member': {'billing_day': day, 'price': price, 'payments': [], **extra},
-                'date': when, 'team_day': team_day}
+                'date': when}
 
     cases = [
         case(1, 260),
@@ -84,11 +79,10 @@ def test_actual_js_financial_rules_and_performance(html):
         case(20, 1300), case(30, 260),
         case(30, 260, '2026-07-30'), case(31, 260, '2026-02-28'),
         case(30, 260, '2026-08-29'), case(None, 260), case(1, None),
-        case(1, 260, team_day=None),
         case(1, 260, '2026-02-10'),
         case(1, 800, '2026-02-20'),
-        case(31, 799.99, '2024-02-28', team_day=31),
-        case(1, 800, '2026-12-31', team_day=31),
+        case(31, 799.99, '2024-02-28'),
+        case(1, 800, '2026-12-31'),
         case(1, 0),
     ]
     out = run_frontend(html, cases)
@@ -107,7 +101,7 @@ def test_actual_js_financial_rules_and_performance(html):
     std_cost = 27 * 6.8
     assert abs(rows[0]['metrics']['profit']['total'] - (260-std_cost)/30*26) < 1e-8
     assert rows[1]['metrics']['lastPaidMonth'] == '2026-07'
-    assert rows[1]['loss']['costCny'] == '863.60', 'payment amount must not select loss cost tier'
+    assert rows[1]['metrics']['profit']['tier'] == 'pro', 'payment amount must not select the cost tier'
     assert rows[2]['metrics']['profit']['tier'] == 'pro'
     assert rows[3]['metrics']['profit']['start'] == '2026-06-30'
     assert rows[3]['metrics']['profit']['days'] == 27
@@ -116,23 +110,16 @@ def test_actual_js_financial_rules_and_performance(html):
     assert rows[5]['metrics']['profit']['days'] == 1
     assert rows[6]['metrics']['profit']['elapsedDays'] == 31
     assert rows[6]['metrics']['profit']['days'] == 30
-    assert rows[7]['metrics']['profit'] is None and rows[7]['loss']['ok']
-    assert rows[8]['metrics']['profit'] is None and not rows[8]['loss']['ok']
-    assert rows[9]['metrics']['profit'] is not None and not rows[9]['loss']['ok']
-    assert rows[10]['loss']['amountCny'] == '59.23'
-    assert rows[10]['loss']['cycleDays'] == 31 and rows[10]['loss']['remainingDays'] == 10
-    assert rows[11]['loss']['amountCny'] == '863.60', 'Team bill day includes full new cycle'
-    assert rows[12]['loss']['costCny'] == '183.60'
-    assert rows[12]['loss']['remainingDays'] == 1 and rows[12]['loss']['cycleDays'] == 29
-    assert rows[13]['loss']['cycleEnd'] == '2027-01-31'
-    assert rows[14]['metrics']['profit'] is not None and rows[14]['loss']['ok']
+    assert rows[7]['metrics']['profit'] is None
+    assert rows[8]['metrics']['profit'] is None
+    assert rows[13]['metrics']['profit'] is not None
     small_p95, big_p95 = percentile95(out['small']), percentile95(out['big'])
     assert small_p95 < 5, f'65 synthetic rows p95={small_p95:.3f}ms'
     assert big_p95 < 20, f'2000 synthetic rows p95={big_p95:.3f}ms'
     print(f'PASS real JS financial cases={len(cases)}; 65 rows p95={small_p95:.3f}ms; 2000 rows p95={big_p95:.3f}ms')
 
 
-def test_profit_history_and_booked_loss_independence():
+def test_profit_history_totals():
     today = date(2026, 7, 26)
     members = [
         {'id':'a', 'price':260, 'billing_day':1, 'payments':[], 'created_at':'2026-06-18'},
@@ -140,42 +127,27 @@ def test_profit_history_and_booked_loss_independence():
         {'id':'inactive', 'price':999, 'billing_day':1, 'status':'inactive'},
     ]
     load = lambda _domain: {'members':members}
-    before = aggregate_domains(load, ['synthetic.test'], today=today)
+    out = aggregate_domains(load, ['synthetic.test'], today=today)
     daily = (260 - 27*6.8)/30
     daily2 = (300 - 27*6.8)/30
     expected = {'normal_daily': daily+daily2,
                 'normal_profit': daily*26+daily2*7,
                 'history_profit': daily*56+daily2*7}
     for key, value in expected.items():
-        assert abs(before['totals'][key] - value) < 1e-4, (key,before['totals'],value)
-    assert before['totals']['nonrenewal_loss'] == '0.00', 'active previews are never booked losses'
-    with tempfile.TemporaryDirectory(prefix='profit-loss-ledger-') as td:
-        root = Path(td)
-        store = LossStore(root)
-        store.enable()
-        member = {'id':'deleted', 'price':260, 'billing_day':1}
-        data = {'members':[member]}
-        roster = root/'data/domains/deleted.test/members.json'
-        roster.parent.mkdir(parents=True)
-        roster.write_text(json.dumps(data))
-        store.delete_members(data, [member], 'deleted.test', 20,
-                             lambda payload: roster.write_text(json.dumps(payload)))
-        assert json.loads(roster.read_text())['members'] == []
-        after = aggregate_domains(load, ['synthetic.test'], today=today, nonrenewal_store=store)
-        assert after['totals']['nonrenewal_loss'] != '0.00'
-        for key in expected:
-            assert after['totals'][key] == before['totals'][key], key
-        assert after['nonrenewal_count'] == 1
-        assert not {'refund','refund_n','ban_daily','ban_profit','ban_n'} & after['totals'].keys()
-        assert all(not {'refund','ban_daily','ban_profit','ban_n'} & row.keys() for row in after['domains'])
-    print('PASS daily/cycle/history regression and booked loss independence')
+        assert abs(out['totals'][key] - value) < 1e-4, (key,out['totals'],value)
+    assert out['schema_version'] == 3
+    assert 'nonrenewal_loss' not in out['totals'] and 'nonrenewal_loss' not in out['formulas']
+    assert not {'nonrenewal_count', 'nonrenewal_enabled_at'} & out.keys()
+    assert not {'refund','refund_n','ban_daily','ban_profit','ban_n'} & out['totals'].keys()
+    assert all(not {'refund','ban_daily','ban_profit','ban_n'} & row.keys() for row in out['domains'])
+    print('PASS daily/cycle/history regression; no non-renewal loss totals')
 
 
 def test_isolated_read_performance(html):
     with tempfile.TemporaryDirectory(prefix='profit-http-perf-') as td:
         root = Path(td) / 'renewal-registry'
         root.mkdir()
-        for name in ['server.py','renewal_cli.py','domain_catalog.py','finance_metrics.py','nonrenewal_loss.py','team_costs.py','index.html']:
+        for name in ['server.py','renewal_cli.py','domain_catalog.py','finance_metrics.py','team_costs.py','index.html']:
             shutil.copy2(ROOT/name, root/name)
         data = root/'data/domains/perf.test'
         data.mkdir(parents=True)
@@ -215,15 +187,15 @@ def test_isolated_read_performance(html):
 
 def main():
     html = (ROOT/'index.html').read_text()
-    assert '累计盈利' in html and '预计删除损失' in html and '不续费损失合计' in html
-    assert 'id="kpi-nonrenewal-loss"' in html and 'id="kpi-refund"' not in html
+    assert '累计盈利' in html and '损失' not in html and 'nonrenewal' not in html
+    assert 'id="kpi-refund"' not in html
     assert '应退金额' not in html and 'function refundInfo' not in html and 'function profitInfo' not in html
     assert 'id="kpi-ban-daily"' not in html and 'id="kpi-ban-profit"' not in html
     assert all(token in html for token in ['单日盈利','周期盈利','总累计盈利','跨周期长期毛利'])
     test_actual_js_financial_rules_and_performance(html)
-    test_profit_history_and_booked_loss_independence()
+    test_profit_history_totals()
     test_isolated_read_performance(html)
-    print('PASS profit/loss render performance: all regression sections')
+    print('PASS profit render performance: all regression sections')
 
 
 if __name__ == '__main__':

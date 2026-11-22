@@ -22,7 +22,7 @@ sys.path.insert(0, str(SOURCE))
 import renewal_cli  # noqa: E402
 from domain_catalog import DomainCatalogError, DomainCatalogManager  # noqa: E402
 
-MODULES = ("server.py", "renewal_cli.py", "domain_catalog.py", "finance_metrics.py", "nonrenewal_loss.py", "team_costs.py")
+MODULES = ("server.py", "renewal_cli.py", "domain_catalog.py", "finance_metrics.py", "team_costs.py")
 HEADER = "Name,Email,Role,Status,Seat Tier\n"
 
 

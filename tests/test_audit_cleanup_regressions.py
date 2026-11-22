@@ -53,11 +53,10 @@ _TMP = tempfile.TemporaryDirectory(prefix="audit-cleanup-")
 ROOT = make_sandbox(Path(_TMP.name))
 sys.path.insert(0, str(ROOT))
 import finance_metrics  # noqa: E402  (sandbox copies)
-import nonrenewal_loss  # noqa: E402
 import server  # noqa: E402
 from domain_catalog import DomainCatalogError  # noqa: E402
 
-for _module in (finance_metrics, nonrenewal_loss, server):
+for _module in (finance_metrics, server):
     # Never let these tests touch a real checkout's data directory.
     assert Path(_module.__file__).resolve().parent == ROOT.resolve(), f"{_module.__name__} not loaded from sandbox"
 
@@ -73,13 +72,6 @@ class StaticTests(unittest.TestCase):
             self.assertNotIn("import cgi", source, name)  # cgi is gone in Python 3.13
             self.assertNotIn("LEGACY_DATA_PATH", source, name)
         self.assertNotIn("data/members.json", (SOURCE / "index.html").read_text(encoding="utf-8"))
-
-    def test_cost_table_is_identical_in_finance_and_loss_ledger(self):
-        loss = nonrenewal_loss
-        self.assertEqual(float(loss.FX_USD_CNY), finance_metrics.USD_CNY)
-        self.assertEqual(loss.PRO_THRESHOLD, finance_metrics.PRO_THRESHOLD)
-        self.assertAlmostEqual(float(loss.COST_USD["std"] * loss.FX_USD_CNY), finance_metrics.COST_STD_CNY)
-        self.assertAlmostEqual(float(loss.COST_USD["pro"] * loss.FX_USD_CNY), finance_metrics.COST_PRO_CNY)
 
 
 class MultipartIndexTests(unittest.TestCase):

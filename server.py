@@ -30,7 +30,6 @@ from urllib.parse import parse_qs, urlparse
 from domain_catalog import (
     DomainCatalogError, empty_registry, make_live_manager, normalize_domain_id, now_iso,
 )
-from nonrenewal_loss import LossStore
 from team_costs import TeamCostStore, TeamNotFound, build_view as build_team_cost_view
 
 ROOT = Path(__file__).resolve().parent
@@ -161,7 +160,7 @@ _FINANCE_REVISION = 0
 
 def finance_source_version() -> tuple:
     """Stat-only invalidation: never parse unchanged member files on KPI reads."""
-    paths = [DATA_DIR / "domain_catalog.json", DATA_DIR / "nonrenewal_loss.json"]
+    paths = [DATA_DIR / "domain_catalog.json"]
     paths.extend(sorted(DOMAINS_DIR.glob("*/members.json")))
     versions = []
     for path in paths:
@@ -215,24 +214,6 @@ from finance_metrics import (  # noqa: E402
 )
 
 
-@memory_lane
-def _read_loss_outbox(path: Path) -> list:
-    # Reuse a current immutable snapshot, including for ledger reconciliation.
-    # Uncached/orphan rosters are parsed on the same allocation lane; only the
-    # small outbox escapes, so request threads never retain whole JSON arenas.
-    with _DOMAIN_CACHE_LOCK:
-        cached = _DOMAIN_DATA_CACHE.get(path.parent.name)
-        if cached is not None and cached[0][0] == _file_version(path):
-            return cached[1].get("loss_events", [])
-    with path.open(encoding="utf-8") as source:
-        data = json.load(source)
-    return data.get("loss_events", []) if isinstance(data, dict) else []
-
-
-def loss_store() -> LossStore:
-    return LossStore(ROOT, outbox_loader=_read_loss_outbox)
-
-
 def date_cn_month() -> str:
     return today_cn().strftime("%Y-%m")
 
@@ -265,7 +246,7 @@ def recompute_finance_cache(*, reason: str = "manual", skip_if_current: bool = F
                 print(f"[renewal] finance scan skipped {did}: {e}")
                 return {"meta": {"domain": did, "load_error": str(e)}, "members": []}
 
-        payload = aggregate_domains(_load, domain_ids, nonrenewal_store=loss_store())
+        payload = aggregate_domains(_load, domain_ids)
         payload["reason"] = reason
         payload["computed_at"] = now_iso()
         if load_errors:
@@ -294,15 +275,8 @@ def get_finance_cache(*, force: bool = False) -> dict:
         cached = read_finance_cache_file(finance_cache_file())
     if cached is not None and _FINANCE_SOURCE_VERSION != source_version:
         return recompute_finance_cache(reason="source-change", skip_if_current=True)
-    if not cached or cached.get("schema_version") != 2:
+    if not cached or cached.get("schema_version") != 3:
         return recompute_finance_cache(reason="cold-or-schema", skip_if_current=True)
-    # Reconcile external CLI deletes and failed outbox flushes on the next read.
-    # Profit recomputation remains cached/hourly except when the ledger changes.
-    loss = loss_store().summary()
-    if (cached.get("nonrenewal_count") != loss["count"]
-            or cached.get("nonrenewal_enabled_at") != loss["enabled_at"]
-            or cached.get("totals", {}).get("nonrenewal_loss") != loss["total_cny"]):
-        return recompute_finance_cache(reason="nonrenewal-change", skip_if_current=True)
     with _FINANCE_CACHE_LOCK:
         _FINANCE_CACHE_MEM = cached
         version_after = finance_source_version()
@@ -1259,13 +1233,6 @@ class Handler(SimpleHTTPRequestHandler):
                 self._send_json(500, {"ok": False, "error": str(e)})
             return
 
-        if path == "/api/nonrenewal-loss":
-            try:
-                self._send_json(200, {"ok": True, **loss_store().summary()})
-            except Exception as e:
-                self._send_json(500, {"ok": False, "error": str(e)})
-            return
-
         if path == "/api/team-costs":
             try:
                 month = (qs.get("month") or [""])[0] or date_cn_month()
@@ -1920,10 +1887,8 @@ class Handler(SimpleHTTPRequestHandler):
                 data = load_data(domain)
                 before = len(data.get("members", []))
                 removed = resolve_delete_target(data, payload)
-                day = next(d.get("billing_day") for d in get_domain_catalog() if d["id"] == domain)
-                events = loss_store().delete_members(
-                    data, [removed], domain, day, lambda updated: save_data(updated, domain),
-                )
+                data["members"] = [m for m in data.get("members", []) if m is not removed]
+                save_data(data, domain)
             self._send_json(
                 200,
                 {
@@ -1935,7 +1900,6 @@ class Handler(SimpleHTTPRequestHandler):
                     "member_count_before": before,
                     "member_count": len(data.get("members", [])),
                     "removed": removed,
-                    "loss_event": events[0],
                 },
             )
         except KeyError as e:

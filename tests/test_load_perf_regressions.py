@@ -44,7 +44,7 @@ function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve
 const ok=body=>({ok:true,json:async()=>body});
 const bad=(error,status=400)=>({ok:false,status,json:async()=>({ok:false,error})});
 const tick=async()=>{for(let i=0;i<8;i++) await null;};
-FINANCE_CACHE={ok:true,totals:{normal_daily:0,normal_profit:0,history_profit:0,nonrenewal_loss:'0.00'}};FINANCE_CACHE_AT=Date.now();
+FINANCE_CACHE={ok:true,totals:{normal_daily:0,normal_profit:0,history_profit:0}};FINANCE_CACHE_AT=Date.now();
 '''
 
 
@@ -65,10 +65,10 @@ fetch=async(url)=>{assert.equal(url,'/api/finance-summary');calls++;return d.pro
 FINANCE_CACHE=null;FINANCE_CACHE_AT=0;
 for(let i=0;i<5;i++) renderGlobalKpi();
 assert.equal(calls,1,'concurrent KPI renders must share one request');
-d.resolve(ok({ok:true,totals:{normal_daily:1,normal_profit:2,history_profit:3,nonrenewal_loss:'0.00'},nonrenewal_enabled_at:'2026-09-12T04:48:17.996178+00:00'}));
+d.resolve(ok({ok:true,totals:{normal_daily:1,normal_profit:2,history_profit:3},as_of:'2026-09-12T04:48:17.996178+00:00'}));
 await tick();await tick();
 assert.equal($('kpi-normal-daily').textContent.length>0,true);
-assert.match($('nonrenewal-loss-meta').textContent,/启用于 2026-09-12 04:48 UTC$/,'enable time must be formatted, not raw ISO');
+assert.match($('global-kpi-sub').textContent,/更新于 2026-09-12 04:48 UTC/,'update time must be formatted, not raw ISO');
 // Failure: one attempt, then a 30s backoff with no further requests.
 FINANCE_CACHE=null;FINANCE_CACHE_AT=0;calls=0;
 fetch=async()=>{calls++;throw Error('down')};
@@ -161,7 +161,7 @@ FINANCE_CACHE=null;DOMAINS=[];
 applyBootstrap({ok:true,default:'other.test',domains:[{id:'other.test',billing_day:3,member_count:1},{id:'live.test',billing_day:4,member_count:1}],
  data:{'other.test':{meta:{domain:'other.test'},members:[{id:'b',username:'Bob',price:1,billing_day:1,payments:[]}]},
        'live.test':{meta:{domain:'live.test',load_error:'corrupt'},members:[]}},
- finance:{ok:true,totals:{normal_daily:9,normal_profit:8,history_profit:7,nonrenewal_loss:'0.00'}}});
+ finance:{ok:true,totals:{normal_daily:9,normal_profit:8,history_profit:7}}});
 assert.equal(DOMAINS.length,2);
 assert.ok(DOMAIN_CACHE['other.test'],'bootstrap rosters must be cached');
 assert.equal(DOMAIN_CACHE['live.test'],undefined,'a domain the server could not load must not be cached as empty');
