@@ -77,6 +77,16 @@ def main() -> None:
             assert saved["loss_events"] == old_events, "old ledger rows stay in the roster file"
             assert (root / "data/nonrenewal_loss.json").read_text(encoding="utf-8") == old_ledger
 
+            # The retired ledger rows hold deleted members' emails: kept on disk, never served.
+            status, body = request(base, "/api/bootstrap")
+            assert status == 200, (status, body)
+            assert "loss_events" not in body["data"]["team.test"], body["data"]["team.test"].keys()
+            assert [m["id"] for m in body["data"]["team.test"]["members"]] == ["m2", "m3"], body
+            assert "m1@example.invalid" not in json.dumps(body), "deleted member's email is not served"
+            status, body = request(base, "/api/data?domain=team.test")
+            assert status == 200 and "loss_events" not in body["data"], (status, body.get("data", {}).keys())
+            assert saved["loss_events"] == old_events
+
             status, body = request(base, "/api/finance-summary?force=1")
             assert status == 200, (status, body)
             assert body.get("schema_version") == 3, body
@@ -95,7 +105,7 @@ def main() -> None:
         assert saved["loss_events"] == old_events
     finally:
         shutil.rmtree(root, ignore_errors=True)
-    print("PASS non-renewal loss removed: no card/column/API, plain deletes, old data untouched")
+    print("PASS non-renewal loss removed: no card/column/API, plain deletes, old data untouched and never served")
 
 
 if __name__ == "__main__":

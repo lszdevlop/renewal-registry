@@ -382,6 +382,19 @@ def invalidate_domain_cache(domain: str) -> None:
         _DOMAIN_RESPONSE_CACHE.pop(domain, None)
 
 
+# Document keys kept on disk but never sent to clients. `loss_events` holds snapshots of
+# deleted members (with their emails) from the retired non-renewal loss statistic; the data
+# stays in the file, but no page reads it and the API is unauthenticated.
+PRIVATE_DOC_KEYS = frozenset({"loss_events"})
+
+
+def public_view(data: dict) -> dict:
+    """The roster document as clients may see it: without the private keys."""
+    if not isinstance(data, dict):
+        return data
+    return {k: v for k, v in data.items() if k not in PRIVATE_DOC_KEYS}
+
+
 @serialized_payload
 def domain_response_payload(domain: str) -> tuple[bytes, bytes, str]:
     """Return identity/gzip/etag variants cached by on-disk file version."""
@@ -393,7 +406,7 @@ def domain_response_payload(domain: str) -> tuple[bytes, bytes, str]:
         if cached and cached[0] == version:
             return cached[1], cached[2], cached[3]
     data = _read_data(domain)
-    body, zipped, etag = _build_payload_bytes({"ok": True, "domain": domain, "data": data})
+    body, zipped, etag = _build_payload_bytes({"ok": True, "domain": domain, "data": public_view(data)})
     with _DOMAIN_CACHE_LOCK:
         _DOMAIN_RESPONSE_CACHE[domain] = (version, body, zipped, etag)
     return body, zipped, etag
@@ -562,7 +575,7 @@ def bootstrap_response_payload() -> tuple[bytes, bytes, str]:
         for item in catalog:
             did = item["id"]
             try:
-                data[did] = _read_data(did)
+                data[did] = public_view(_read_data(did))
             except StorageError as exc:
                 data[did] = {"meta": {"domain": did, "load_error": str(exc)}, "members": []}
         payload = {"ok": True, "default": current_default_domain(), "domains": list_domains(),
@@ -1478,7 +1491,7 @@ class Handler(SimpleHTTPRequestHandler):
                     "updated": summary["updated"],
                     "unchanged": summary["unchanged"],
                     "missing": summary["missing"],
-                    "data": after_data,
+                    "data": public_view(after_data),
                 }
             )
             total_added.extend(f"{n}@{domain}" for n in summary["added"])
@@ -1514,7 +1527,7 @@ class Handler(SimpleHTTPRequestHandler):
             "updated": total_updated,
             "unchanged": total_unchanged,
             "missing": total_missing,
-            "data": primary_data,
+            "data": public_view(primary_data),
         }
 
     def _commit_csv_batch(self, parsed: list[tuple[str, list]], *, mark_missing: bool) -> dict:
@@ -1603,7 +1616,7 @@ class Handler(SimpleHTTPRequestHandler):
                     "domain": team,
                     "before": before,
                     "after": len(after_data.get("members", [])),
-                    "data": after_data,
+                    "data": public_view(after_data),
                     "files": len(files),
                     "filename": files[0][0],
                 }
@@ -1646,7 +1659,7 @@ class Handler(SimpleHTTPRequestHandler):
             "updated": total_updated,
             "unchanged": total_unchanged,
             "missing": total_missing,
-            "data": primary["data"],
+            "data": public_view(primary["data"]),
         }
 
     def _handle_sync_export(self, qs: dict) -> None:
