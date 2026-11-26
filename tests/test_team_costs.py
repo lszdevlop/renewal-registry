@@ -287,6 +287,41 @@ class NextRenewalDateTests(unittest.TestCase):
         _, teams = self.view("2027-02", today=date(2027, 2, 10))
         self.assertEqual(teams[self.twin]["next_due"], "2027-03-05")
 
+    def test_setting_the_billing_day_back_to_today_unskips_the_month(self):
+        # Audit 2026-11-26 N05: moved to Dec 2 (November skipped), then the billing day was set to
+        # today. The team is due today, so November must read as unpaid, not as "no renewal needed".
+        self.move(self.twin, "2026-12-02")
+        self.assertEqual(self.stored(self.twin)["skipped_months"], ["2026-11"])
+        team = self.store.update(self.twin, {"billing_day": 16}, DOMAINS, today=self.TODAY)
+        self.assertNotIn("skipped_months", team)
+        nov, teams = self.view("2026-11")
+        self.assertEqual((teams[self.twin]["next_due"], teams[self.twin]["days_until_due"]), ("2026-11-16", 0))
+        self.assertFalse(teams[self.twin]["month_skipped"])
+        self.assertIn(self.twin, [x["id"] for x in nov["due_soon"]])
+        self.assertEqual(nov["summary"]["skipped_count"], 0)
+
+    def test_a_stored_skip_in_the_due_month_is_ignored(self):
+        # Data saved before the fix can still carry the due month as skipped: never show it so.
+        doc = self.store.load()
+        twin = next(t for t in doc["teams"] if t["id"] == self.twin)
+        twin["skipped_months"] = ["2026-10", "2026-11"]
+        view = team_costs.build_view(doc, month="2026-11", today=self.TODAY, catalog_domains=list(DOMAINS))
+        self.assertFalse(next(t for t in view["teams"] if t["id"] == self.twin)["month_skipped"])
+        view = team_costs.build_view(doc, month="2026-10", today=self.TODAY, catalog_domains=list(DOMAINS))
+        self.assertTrue(next(t for t in view["teams"] if t["id"] == self.twin)["month_skipped"])
+
+    def test_an_early_renewal_is_not_recorded_as_skipped(self):
+        # Audit 2026-11-26 N05: November renewed before its day, then the next renewal moved to
+        # January. Undoing November's renewal must bring it back as unpaid.
+        self.store.set_renewal(self.twin, "2026-11", True)
+        team = self.move(self.twin, "2027-01-20")
+        self.assertEqual(team["skipped_months"], ["2026-12"])
+        self.store.set_renewal(self.twin, "2026-11", False)
+        _, teams = self.view("2026-11")
+        self.assertEqual((teams[self.twin]["month_renewed"], teams[self.twin]["month_skipped"]), (False, False))
+        _, teams = self.view("2026-12")
+        self.assertTrue(teams[self.twin]["month_skipped"])
+
     def test_a_passed_pin_is_ignored_and_dropped_on_the_next_edit(self):
         self.move(self.twin, "2027-02-20")
         _, teams = self.view("2027-03", today=date(2027, 3, 1))

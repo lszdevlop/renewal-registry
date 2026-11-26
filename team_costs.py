@@ -226,7 +226,10 @@ def plan_next_renewal(team: dict, target: date, today: date) -> dict:
     pinned = target if target > next_due(new_day, today) else None
     target_month = month_key(target)
     skipped = {m for m in (team.get("skipped_months") or []) if m < target_month}
-    skipped.update(months_from(current, target))
+    # A month already paid (e.g. renewed early) is renewed, not skipped; recording it as skipped
+    # would turn an undone renewal into "no renewal needed" instead of unpaid.
+    renewals = team.get("renewals") or {}
+    skipped.update(m for m in months_from(current, target) if not (renewals.get(m) or {}).get("renewed"))
     return {
         "billing_day": new_day,
         "next_renewal_date": pinned.isoformat() if pinned else None,
@@ -439,6 +442,16 @@ class TeamCostStore:
                     keep = moved > next_due(parsed["billing_day"], today)
                     parsed["next_renewal_date"] = moved.isoformat() if keep else None
             candidate = {**team, **parsed}
+            # Nothing at or after the next renewal's month can be skipped: that month is due.
+            # Changing only the billing day can pull the next renewal back into a month that an
+            # earlier move had recorded as skipped (e.g. moved to Dec 2, then billing day set to
+            # today), which would hide a team due today from the unpaid list.
+            if candidate.get("skipped_months"):
+                due_month = month_key(team_next_due(candidate, today))
+                kept = [m for m in candidate["skipped_months"] if m < due_month]
+                if kept != list(candidate["skipped_months"]):
+                    parsed["skipped_months"] = kept
+                    candidate["skipped_months"] = kept
             key = import_key(candidate["name"], candidate["domain"], candidate["billing_day"])
             if any(t is not team and import_key(t["name"], t["domain"], t["billing_day"]) == key for t in doc["teams"]):
                 raise ValueError("同一域名下已存在同名且同账单日的 Team")
@@ -573,8 +586,10 @@ def build_view(
             "month_due_date": due_date(team["billing_day"], y, m).isoformat(),
             "month_record": record,
             "month_renewed": month_renewed,
-            # The next renewal was moved past this month: nothing is due in it.
-            "month_skipped": not month_renewed and month in (team.get("skipped_months") or []),
+            # The next renewal was moved past this month: nothing is due in it. The month the next
+            # renewal falls in (or any later one) is never skipped, whatever an older edit stored.
+            "month_skipped": (not month_renewed and month < due_month
+                              and month in (team.get("skipped_months") or [])),
         }
         teams_out.append(item)
         if not team.get("active", True):
