@@ -394,6 +394,7 @@
     }
 
     function dueLabel(days) {
+      if (days < 0) return `逾期 ${-days} 天`;
       if (days === 0) return "今天";
       if (days === 1) return "明天";
       return `${days} 天后`;
@@ -403,6 +404,11 @@
     // about today, whatever month the page shows (KPI card, reminder bar).
     function dueToday(t) {
       return t.active && t.days_until_due === 0 && !t.due_month_renewed;
+    }
+
+    // This month's renewal date went by without being marked renewed (also a fact about today).
+    function overdue(t) {
+      return t.active && t.days_until_due < 0 && !t.due_month_renewed;
     }
 
     // Row-level urgency (highlight, "今天到期", "N 天后" tags) only in the month the
@@ -416,10 +422,11 @@
       const rate = s.margin_rate == null ? "—" : `${s.margin_rate}%`;
       const marginClass = Number(s.margin_cny) >= 0 ? "pos" : "neg";
       const todayCount = (VIEW.teams || []).filter(dueToday).length;
+      const overdueCount = (VIEW.teams || []).filter(overdue).length;
       $("kpis").innerHTML = `
         <div class="card"><div class="k">月度实际成本</div><div class="v mono">${usd(s.monthly_total_usd)}</div><div class="meta">≈ ${cny(s.monthly_total_cny)} · ${s.active_count} 个启用 Team${s.team_count > s.active_count ? `（另 ${s.team_count - s.active_count} 个停用）` : ""}</div></div>
         <div class="card"><div class="k">${esc(VIEW.month)} 续费进度</div><div class="v mono">${s.renewed_count} / ${s.due_count}</div><div class="meta">已续 ${usd(s.renewed_amount_usd)} · 未续 ${s.pending_count} 个 ${usd(s.pending_amount_usd)}${s.skipped_count ? ` · 无需续费 ${s.skipped_count} 个` : ""}</div></div>
-        <div class="card"><div class="k">${VIEW.reminder_days} 天内待续</div><div class="v mono" style="color:${s.due_soon_count ? "var(--warn)" : "var(--ok)"}">${s.due_soon_count}</div><div class="meta">${s.due_soon_count ? (todayCount ? `<b style="color:var(--bad)">今天 ${todayCount} 个</b> · ` : "") + "合计 " + usd(s.due_soon_amount_usd) : "暂无即将到期的 Team"}</div></div>
+        <div class="card"><div class="k">${VIEW.reminder_days} 天内待续</div><div class="v mono" style="color:${s.due_soon_count ? "var(--warn)" : "var(--ok)"}">${s.due_soon_count}</div><div class="meta">${s.due_soon_count ? (overdueCount ? `<b style="color:var(--bad)">逾期 ${overdueCount} 个</b> · ` : "") + (todayCount ? `<b style="color:var(--bad)">今天 ${todayCount} 个</b> · ` : "") + "合计 " + usd(s.due_soon_amount_usd) : "暂无即将到期的 Team"}</div></div>
         <div class="card"><div class="k">实际月毛利</div><div class="v mono ${marginClass}">${signedCny(s.margin_cny)}</div><div class="meta">会员月收入 ${cny(s.member_revenue_cny)} − 实际成本 ${cny(s.monthly_total_cny)} · 毛利率 ${rate}</div></div>`;
     }
 
@@ -427,7 +434,7 @@
       const items = VIEW.due_soon || [];
       $("due-soon").innerHTML = items.length
         ? items.map(x => {
-            const urgency = x.days_until_due === 0 ? " is-urgent is-today" : x.days_until_due <= 1 ? " is-urgent" : x.days_until_due <= 3 ? " is-soon" : "";
+            const urgency = x.days_until_due <= 0 ? " is-urgent is-today" : x.days_until_due <= 1 ? " is-urgent" : x.days_until_due <= 3 ? " is-soon" : "";
             return `<span class="due-chip${urgency}" data-team="${esc(x.id)}" data-month="${esc(x.next_due.slice(0, 7))}" role="button" tabindex="0" title="${esc(x.domain)} · ${esc(x.name)} · ${esc(x.next_due)} 续费 · ${usd(x.monthly_cost_usd)} · 点击定位到该 Team"><span class="when">${dueLabel(x.days_until_due)}</span><b>${esc(x.name)}</b><span class="dom">${esc(x.domain)} · ${esc(x.next_due.slice(5))} · ${usd(x.monthly_cost_usd)}</span></span>`;
           }).join("")
         : `未来 ${VIEW.reminder_days} 天没有待续费的 Team`;
@@ -582,14 +589,15 @@
         const inDueMonth = viewingDueMonth(t);
         const soon = inDueMonth && t.active && t.days_until_due <= VIEW.reminder_days && !t.due_month_renewed;
         const today = inDueMonth && dueToday(t);
-        const rowClass = [t.active ? "" : "inactive", today ? "due-today" : "", t.id === focusedTeamId ? "is-focused" : "",
+        const late = inDueMonth && overdue(t);
+        const rowClass = [t.active ? "" : "inactive", today || late ? "due-today" : "", t.id === focusedTeamId ? "is-focused" : "",
           keepVisible.has(t.id) && t.month_renewed ? "just-renewed" : ""].filter(Boolean).join(" ");
-        return `<tr class="${rowClass}" data-row="${esc(t.id)}" tabindex="-1"${today ? ' title="今天到期，尚未标记已续"' : ""}>
+        return `<tr class="${rowClass}" data-row="${esc(t.id)}" tabindex="-1"${today ? ' title="今天到期，尚未标记已续"' : late ? ' title="续费日已过，尚未标记已续"' : ""}>
           <td data-label="团队名称">${cellInput(t, "name", "name", 'maxlength="80"')}</td>
           <td data-label="域名">${domainSelect(t)}</td>
           <td data-label="月度金额（USD）"><div class="money-wrap"><span class="muted">$</span>${cellInput(t, "monthly_cost_usd", "num cost", 'inputmode="decimal"')}</div><div class="sub-line mono">≈ ${cny(t.monthly_cost_cny)}</div></td>
           <td data-label="账单日"><div class="day-wrap">${cellInput(t, "billing_day", "num day", 'type="number" min="1" max="31" step="1" inputmode="numeric"')}<span class="muted">号</span></div></td>
-          <td data-label="下次续费" class="nowrap">${cellInput(t, "next_due", "date mono", `type="date" min="${esc(VIEW.today)}" max="${esc(VIEW.next_renewal_max)}" title="可直接改成实际的下次续费日期"`)}<div class="sub-line due-line"><span class="${today ? "tag bad" : soon ? "tag warn" : "muted"}">${today ? "今天到期" : dueLabel(t.days_until_due)}</span></div></td>
+          <td data-label="下次续费" class="nowrap">${cellInput(t, "next_due", "date mono", `type="date" min="${esc(VIEW.today)}" max="${esc(VIEW.next_renewal_max)}" title="可直接改成实际的下次续费日期"`)}<div class="sub-line due-line"><span class="${today || late ? "tag bad" : soon ? "tag warn" : "muted"}">${today ? "今天到期" : dueLabel(t.days_until_due)}</span></div></td>
           <td data-label="付款卡">${cellInput(t, "card_label", "card", 'maxlength="40" placeholder="•••• 尾号 (银行)"')}</td>
           <td data-label="${VIEW.month} 状态" class="nowrap">${status}</td>
           <td data-label="备注">${cellInput(t, "notes", "notes", 'maxlength="500" placeholder="—"')}</td>

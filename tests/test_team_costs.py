@@ -207,6 +207,36 @@ class NextRenewalDateTests(unittest.TestCase):
         self.assertEqual((teams[self.twin]["month_renewed"], teams[self.twin]["month_skipped"]), (True, False))
         self.assertEqual((nov["summary"]["renewed_count"], nov["summary"]["skipped_count"], nov["summary"]["due_count"]), (1, 0, 4))
 
+    def test_a_renewal_date_that_passed_unpaid_stays_due_as_overdue(self):
+        # Twin is due Nov 20; on Nov 23 it is still unpaid. It must not read as next month's
+        # Dec 20 renewal ("27 天后"): that hid an unpaid November and dropped it from reminders.
+        late = date(2026, 11, 23)
+        nov, teams = self.view("2026-11", today=late)
+        twin = teams[self.twin]
+        self.assertEqual((twin["next_due"], twin["days_until_due"], twin["due_month"]), ("2026-11-20", -3, "2026-11"))
+        self.assertIn(self.twin, [x["id"] for x in nov["due_soon"]])
+        days = [x["days_until_due"] for x in nov["due_soon"]]
+        self.assertEqual(days, sorted(days))                              # most overdue first
+        # Marking November renewed moves it on to December.
+        self.store.set_renewal(self.twin, "2026-11", True)
+        nov, teams = self.view("2026-11", today=late)
+        self.assertEqual((teams[self.twin]["next_due"], teams[self.twin]["days_until_due"]), ("2026-12-20", 27))
+        self.assertNotIn(self.twin, [x["id"] for x in nov["due_soon"]])
+        self.store.set_renewal(self.twin, "2026-11", False)
+        # Moving the overdue renewal into December records November as not needed.
+        team = self.move(self.twin, "2026-12-20", today=late)
+        self.assertEqual(team.get("skipped_months"), ["2026-11"])
+        _, teams = self.view("2026-11", today=late)
+        self.assertEqual((teams[self.twin]["next_due"], teams[self.twin]["month_skipped"]), ("2026-12-20", True))
+
+    def test_paying_an_overdue_renewal_late_in_the_same_month(self):
+        late = date(2026, 11, 23)
+        team = self.move(self.twin, "2026-11-25", today=late)
+        self.assertEqual(team["billing_day"], 25)
+        self.assertNotIn("skipped_months", team)
+        _, teams = self.view("2026-11", today=late)
+        self.assertEqual((teams[self.twin]["next_due"], teams[self.twin]["days_until_due"]), ("2026-11-25", 2))
+
     def test_far_date_is_pinned_until_it_passes_then_monthly_again(self):
         team = self.move(self.twin, "2027-02-20")
         self.assertEqual(team["billing_day"], 20)
@@ -223,6 +253,9 @@ class NextRenewalDateTests(unittest.TestCase):
         on_the_day, teams = self.view("2027-02", today=date(2027, 2, 20))
         self.assertEqual((teams[self.twin]["next_due"], teams[self.twin]["days_until_due"]), ("2027-02-20", 0))
         self.assertFalse(teams[self.twin]["month_skipped"])
+        after, teams = self.view("2027-02", today=date(2027, 2, 21))
+        self.assertEqual((teams[self.twin]["next_due"], teams[self.twin]["days_until_due"]), ("2027-02-20", -1))  # unpaid: overdue
+        self.store.set_renewal(self.twin, "2027-02", True)
         after, teams = self.view("2027-02", today=date(2027, 2, 21))
         self.assertEqual(teams[self.twin]["next_due"], "2027-03-20")
         # History keeps saying that those months had no renewal.
@@ -284,6 +317,9 @@ class NextRenewalDateTests(unittest.TestCase):
         # In the pinned month itself an earlier day is already behind: back to the plain schedule.
         team = self.store.update(self.twin, {"billing_day": 5}, DOMAINS, today=date(2027, 2, 10))
         self.assertNotIn("next_renewal_date", team)
+        _, teams = self.view("2027-02", today=date(2027, 2, 10))
+        self.assertEqual(teams[self.twin]["next_due"], "2027-02-05")   # February is unpaid: overdue
+        self.store.set_renewal(self.twin, "2027-02", True)
         _, teams = self.view("2027-02", today=date(2027, 2, 10))
         self.assertEqual(teams[self.twin]["next_due"], "2027-03-05")
 
@@ -696,7 +732,10 @@ const BASE = process.env.TEAM_COSTS_BASE;
     await page.locator(`${twinRow} button[data-act="renew"]`).click();
     await page.waitForSelector(`${twinRow}.just-renewed`);
     assert.equal(await page.locator(`${twinRow} button[data-act="renew"]`).innerText(), "撤销");
-    assert.match(await page.locator("#hidden-note").innerText(), new RegExp(`已续 ${renewedNow} 个`), "summary counted the row still on screen");
+    // The summary leaves out the row still on screen (and says nothing about 已续 when none is hidden).
+    const note = await page.locator("#hidden-note").innerText();
+    if (renewedNow) assert.match(note, new RegExp(`已续 ${renewedNow} 个`), "summary counted the row still on screen");
+    else assert.doesNotMatch(note, /已续/, "summary counted the row still on screen");
     await page.locator("#f-status").selectOption("all");
     await page.locator("#f-status").selectOption("pending");
     assert.equal(await page.locator(twinRow).count(), 0, "a renewed team is still listed after the view changed");

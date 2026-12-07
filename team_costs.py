@@ -198,7 +198,22 @@ def pinned_next_renewal(team: dict, today: date) -> date | None:
 
 
 def team_next_due(team: dict, today: date) -> date:
-    return pinned_next_renewal(team, today) or next_due(team["billing_day"], today)
+    """The renewal to pay next: a moved date, else this month's if it passed unpaid, else the next one.
+
+    A renewal date that went by this month without being marked renewed (or skipped) stays the
+    next renewal, shown overdue (negative days), instead of jumping to next month's date and
+    reading as nothing due.
+    """
+    pinned = pinned_next_renewal(team, today)
+    if pinned is not None:
+        return pinned
+    this_month = due_date(team["billing_day"], today.year, today.month)
+    if this_month < today:
+        key = month_key(this_month)
+        if not ((team.get("renewals") or {}).get(key) or {}).get("renewed") \
+                and key not in (team.get("skipped_months") or []):
+            return this_month
+    return next_due(team["billing_day"], today)
 
 
 def next_renewal_limit(today: date) -> date:
@@ -606,7 +621,8 @@ def build_view(
         else:
             pending_count += 1
             pending_amount += cost
-        if 0 <= item["days_until_due"] <= REMINDER_DAYS and not item["due_month_renewed"]:
+        # Overdue renewals (negative days) stay in the reminders until marked renewed or moved.
+        if item["days_until_due"] <= REMINDER_DAYS and not item["due_month_renewed"]:
             due_soon.append({"id": team["id"], "name": team["name"], "domain": team["domain"],
                              "next_due": item["next_due"], "days_until_due": item["days_until_due"],
                              "monthly_cost_usd": team["monthly_cost_usd"]})
